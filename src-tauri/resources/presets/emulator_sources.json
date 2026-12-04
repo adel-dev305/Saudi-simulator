@@ -1,0 +1,32 @@
+{
+  "emulators": [
+    {
+      "console": "PS1",
+      "name": "DuckStation",
+      "windows_executable": "duckstation/duckstation-qt-x64-ReleaseLTCG.exe",
+      "official_release_repo": "stenzek/duckstation",
+      "graphics_api": "Vulkan / DirectX 12"
+    },
+    {
+      "console": "PS2",
+      "name": "PCSX2 (Qt)",
+      "windows_executable": "pcsx2/pcsx2-qt.exe",
+      "official_release_repo": "PCSX2/pcsx2",
+      "graphics_api": "Vulkan / DirectX 12"
+    },
+    {
+      "console": "PS3",
+      "name": "RPCS3",
+      "windows_executable": "rpcs3/rpcs3.exe",
+      "official_release_repo": "RPCS3/rpcs3-binaries-win",
+      "graphics_api": "Vulkan"
+    },
+    {
+      "console": "PS4",
+      "name": "shadPS4",
+      "windows_executable": "shadps4/shadPS4.exe",
+      "official_release_repo": "shadps4-emu/shadPS4",
+      "graphics_api": "Vulkan 1.3"
+    }
+  ]
+}

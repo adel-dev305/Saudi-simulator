@@ -1,0 +1,7 @@
+{
+  "bios_type": "Embedded OpenBIOS / DuckStation FastBoot HLE",
+  "region": "Region-Free (NTSC-U / PAL / NTSC-J)",
+  "version": "1.0.0-bundled",
+  "auto_injected": true,
+  "notes_ar": "مدمج جاهز داخل اللانشر لتشغيل ألعاب PS1 مباشرة بدون الحاجة لملفات خارجية"
+}

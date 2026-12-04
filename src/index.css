@@ -1,0 +1,730 @@
+:root {
+  --bg-obsidian: hsl(222, 36%, 6%);
+  --bg-elevated: hsla(222, 28%, 11%, 0.82);
+  --bg-card: hsla(220, 26%, 14%, 0.76);
+  --bg-card-hover: hsla(218, 28%, 19%, 0.92);
+  --bg-input: hsla(222, 32%, 8%, 0.85);
+
+  --text-primary: hsl(210, 33%, 98%);
+  --text-secondary: hsl(214, 18%, 74%);
+  --text-muted: hsl(216, 14%, 54%);
+
+  --ps-blue: hsl(212, 96%, 54%);
+  --ps-blue-hover: hsl(212, 96%, 61%);
+  --ps-blue-soft: hsla(212, 96%, 54%, 0.16);
+
+  --safe-green: hsl(155, 74%, 45%);
+  --safe-green-soft: hsla(155, 74%, 45%, 0.15);
+
+  --danger-red: hsl(355, 82%, 58%);
+  --danger-red-soft: hsla(355, 82%, 58%, 0.16);
+
+  --amber-gold: hsl(38, 90%, 56%);
+  --amber-gold-soft: hsla(38, 90%, 56%, 0.16);
+
+  --hairline: hsla(210, 30%, 96%, 0.1);
+  --hairline-strong: hsla(210, 30%, 96%, 0.24);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+
+  --font-ar: 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  --font-en: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  min-height: 100vh;
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  font-family: var(--font-ar);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+/* Full-bleed PS5 Ambient Dynamic Backdrop */
+.console-shell {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+}
+
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-size: cover;
+  background-position: center top;
+  transition: background-image 0.55s ease, transform 0.8s ease;
+  transform: scale(1.03);
+}
+
+.ambient-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(circle at 22% 24%, hsla(222, 38%, 6%, 0.32) 0%, hsla(222, 38%, 6%, 0.88) 68%),
+    linear-gradient(180deg, hsla(222, 38%, 6%, 0.58) 0%, hsla(222, 38%, 6%, 0.86) 54%, hsl(222, 36%, 6%) 100%);
+}
+
+/* Top Console OS Navigation Header */
+.console-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 1.15rem 2.5rem;
+  background: linear-gradient(180deg, hsla(222, 36%, 6%, 0.86) 0%, hsla(222, 36%, 6%, 0) 100%);
+  flex-wrap: wrap;
+}
+
+.brand-cluster {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.brand-mark {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--ps-blue);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  box-shadow: 0 8px 24px hsla(212, 96%, 54%, 0.35);
+}
+
+.brand-title {
+  font-family: var(--font-en);
+  font-weight: 700;
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+
+.brand-subtitle {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.main-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: var(--bg-elevated);
+  backdrop-filter: blur(20px);
+  padding: 0.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+}
+
+.nav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.15rem;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 0.92rem;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.nav-tab:hover {
+  color: var(--text-primary);
+  background: hsla(210, 30%, 98%, 0.07);
+}
+
+.nav-tab.active {
+  background: var(--text-primary);
+  color: hsl(222, 36%, 8%);
+  font-weight: 600;
+}
+
+.system-status-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--hairline);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--safe-green);
+}
+
+/* Main Content Area */
+.console-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0.75rem 2.5rem 2.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+}
+
+/* Generation Filter Bar (PS1..PS4) */
+.gen-selector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.gen-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.gen-btn {
+  padding: 0.42rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background: var(--bg-card);
+  backdrop-filter: blur(14px);
+  color: var(--text-secondary);
+  font-family: var(--font-en);
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.gen-btn:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+.gen-btn.active {
+  background: var(--ps-blue);
+  border-color: var(--ps-blue);
+  color: #fff;
+}
+
+/* PS5 Hero Spotlight Stage */
+.hero-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(320px, 0.75fr);
+  gap: 1.75rem;
+  align-items: end;
+  min-height: 360px;
+  padding: 2rem;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(
+    90deg,
+    hsla(222, 36%, 7%, 0.92) 0%,
+    hsla(222, 34%, 8%, 0.72) 55%,
+    hsla(222, 34%, 8%, 0.35) 100%
+  );
+  border: 1px solid var(--hairline);
+  backdrop-filter: blur(14px);
+}
+
+.hero-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.meta-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.26rem 0.7rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.badge-console {
+  background: var(--ps-blue);
+  color: #fff;
+  font-family: var(--font-en);
+}
+
+.badge-safe {
+  background: var(--safe-green-soft);
+  color: hsl(155, 75%, 64%);
+}
+
+.badge-neutral {
+  background: hsla(210, 30%, 98%, 0.1);
+  color: var(--text-secondary);
+}
+
+.hero-heading {
+  font-size: clamp(1.85rem, 3.1vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.015em;
+}
+
+.hero-subtitle-en {
+  font-family: var(--font-en);
+  font-size: 0.95rem;
+  color: var(--text-muted);
+  margin-top: -0.45rem;
+}
+
+.hero-description {
+  font-size: 1rem;
+  color: var(--text-secondary);
+  max-width: 62ch;
+}
+
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-top: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 0.82rem 1.75rem;
+  border-radius: 999px;
+  border: none;
+  background: var(--text-primary);
+  color: hsl(222, 36%, 7%);
+  font-weight: 700;
+  font-size: 0.98rem;
+  cursor: pointer;
+  transition: transform 0.16s ease, background-color 0.16s ease;
+}
+
+.btn-primary:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+
+.btn-blue {
+  background: var(--ps-blue);
+  color: #fff;
+}
+
+.btn-blue:hover {
+  background: var(--ps-blue-hover);
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.78rem 1.35rem;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: hsla(220, 26%, 14%, 0.72);
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.92rem;
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.btn-secondary:hover {
+  background: var(--bg-card-hover);
+}
+
+.hero-artwork-frame {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  aspect-ratio: 16 / 9;
+  box-shadow: 0 20px 44px hsla(0, 0%, 0%, 0.55);
+}
+
+.hero-artwork-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Game Tiles Dock (PS5 Horizontal Media Row) */
+.games-dock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 1rem;
+}
+
+.game-tile {
+  position: relative;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  cursor: pointer;
+  text-align: right;
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+  display: flex;
+  flex-direction: column;
+}
+
+.game-tile:hover {
+  transform: translateY(-4px);
+  background: var(--bg-card-hover);
+}
+
+.game-tile.selected {
+  border-color: var(--text-primary);
+  transform: translateY(-5px);
+  box-shadow: 0 14px 32px hsla(0, 0%, 0%, 0.5);
+}
+
+.tile-thumb {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+}
+
+.tile-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s ease;
+}
+
+.game-tile:hover .tile-thumb img {
+  transform: scale(1.05);
+}
+
+.tile-gen-tag {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
+  background: hsla(222, 38%, 6%, 0.85);
+  backdrop-filter: blur(8px);
+  font-family: var(--font-en);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.tile-body {
+  padding: 0.85rem 0.95rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.tile-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* Panels for Security Store, BIOS, and Settings */
+.section-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.section-header h1 {
+  font-size: 1.65rem;
+  font-weight: 700;
+}
+
+.section-header p {
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+}
+
+.two-col-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.85fr);
+  gap: 1.4rem;
+  align-items: start;
+}
+
+.glass-panel {
+  background: var(--bg-elevated);
+  backdrop-filter: blur(22px);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Store List Rows */
+.store-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.store-item {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.85rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+}
+
+.store-thumb {
+  width: 132px;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.store-item-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.code-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  direction: ltr;
+  unicode-bidi: embed;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+/* Security Audit Layers List */
+.security-layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.layer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: hsla(222, 32%, 8%, 0.65);
+  border: 1px solid var(--hairline);
+}
+
+.layer-row.passed {
+  background: hsla(155, 74%, 45%, 0.08);
+}
+
+.layer-row.failed {
+  background: var(--danger-red-soft);
+}
+
+.layer-title {
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.layer-desc {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: hsla(210, 30%, 96%, 0.12);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--ps-blue);
+  transition: width 0.25s ease;
+}
+
+/* BIOS & Core Cards Grid */
+.cards-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 1.1rem;
+}
+
+.bios-card {
+  padding: 1.25rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.bios-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.file-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.file-tag {
+  padding: 0.22rem 0.55rem;
+  border-radius: 6px;
+  background: var(--bg-input);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  direction: ltr;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+/* Modal / Launch Config Inspector */
+.launch-toast {
+  padding: 1.15rem 1.35rem;
+  border-radius: var(--radius-md);
+  background: hsla(212, 96%, 14%, 0.9);
+  border: 1px solid hsla(212, 96%, 54%, 0.4);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.config-pre {
+  padding: 0.85rem;
+  border-radius: var(--radius-sm);
+  background: hsl(222, 38%, 5%);
+  color: hsl(205, 45%, 86%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  direction: ltr;
+  text-align: left;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+.input-field {
+  width: 100%;
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-input);
+  font-size: 0.9rem;
+}
+
+.preset-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.preset-card {
+  padding: 1.05rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border: 1px solid var(--hairline);
+  text-align: right;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: background-color 0.18s ease;
+}
+
+.preset-card.active {
+  background: var(--ps-blue-soft);
+  border-color: var(--ps-blue);
+}
+
+@media (max-width: 980px) {
+  .console-topbar,
+  .console-main {
+    padding-inline: 1.25rem;
+  }
+
+  .hero-stage,
+  .two-col-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .store-item {
+    grid-template-columns: 1fr;
+  }
+
+  .store-thumb {
+    width: 100%;
+  }
+}

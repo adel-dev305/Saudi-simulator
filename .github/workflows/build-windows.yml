@@ -1,0 +1,59 @@
+name: Build Windows 10 & 11 Installer (.exe / .msi)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  rust-security-tests:
+    name: Verify 5-Layer Security Shield (Rust Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "crates/saudi-core"
+      - name: Run saudi-core security & BIOS unit tests
+        working-directory: crates/saudi-core
+        run: cargo test --verbose
+
+  build-windows-installer:
+    name: Build Tauri v2 Windows 10/11 (x64 NSIS & MSI)
+    needs: rust-security-tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Setup Rust Stable (MSVC x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Build Frontend & Tauri Windows 10/11 Bundle
+        run: npx tauri build
+
+      - name: Upload Windows 10/11 Installers (.exe & .msi)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Saudi-Play-Launcher-Windows-x64
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
