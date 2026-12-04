@@ -151,7 +151,7 @@ pub fn build_emulator_launch_spec(
                  SearchDirectory = {}\n\
                  PatchFastBoot = true\n\n\
                  [GPU]\n\
-                 Renderer = Vulkan\n\
+                 Renderer = Automatic\n\
                  ResolutionScale = {}\n\
                  TextureFilter = Bilinear\n\
                  PGXPEnable = true\n\n\
@@ -199,7 +199,7 @@ pub fn build_emulator_launch_spec(
                  EnableFastBoot = true\n\
                  EnableWideScreenPatches = true\n\n\
                  [EmuCore/GS]\n\
-                 Renderer = 14\n\
+                 Renderer = -1\n\
                  upscale_multiplier = {}\n\
                  MaxAnisotropy = 16\n\n\
                  [Pad]\n\

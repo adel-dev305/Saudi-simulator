@@ -1,6 +1,6 @@
 [package]
 name = "saudi-play-launcher"
-version = "1.1.0"
+version = "1.2.0"
 description = "Saudi Play Unified PlayStation (PS1/PS2/PS3/PS4) Emulator Launcher for Windows 10 & 11"
 authors = ["adel-dev305"]
 license = "Apache-2.0"

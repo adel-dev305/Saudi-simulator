@@ -1,5 +1,5 @@
 use saudi_core::bios_manager::{
-    install_bios_file, provision_and_check_bios, BiosStatusEntry, ConsoleGen,
+    has_usable_bios, install_bios_file, provision_and_check_bios, BiosStatusEntry, ConsoleGen,
 };
 use saudi_core::downloader::{download_and_audit_game, CatalogGameEntry, VerifiedDownloadOutcome};
 use saudi_core::emulator_installer::{
@@ -9,6 +9,7 @@ use saudi_core::emulators::{
     build_emulator_launch_spec, ensure_ps1_cue_sheet, GraphicsPreset, LaunchCommandSpec,
 };
 use saudi_core::hardware::{inspect_host_hardware, HardwareCapabilities};
+use saudi_core::security::archive_guard::extract_verified_game_archive;
 use saudi_core::security::quarantine::{run_five_layer_security_audit, SecurityAuditReport};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -64,7 +65,6 @@ fn save_persisted_game_path(app: &tauri::AppHandle, game_id: &str, real_path: &s
 #[tauri::command]
 fn get_installed_game_paths(app: tauri::AppHandle) -> HashMap<String, String> {
     let mut map = load_persisted_game_paths(&app);
-    // Prune entries whose files were moved or deleted from disk
     map.retain(|_, p| std::path::Path::new(p).exists());
     map
 }
@@ -112,19 +112,27 @@ async fn pick_and_install_bios(
     #[cfg(windows)]
     let picked = {
         let dialog = rfd::AsyncFileDialog::new()
-            .set_title(format!("اختر ملف النظام / BIOS لـ {}", console.display_name()))
-            .add_filter("PlayStation BIOS / Firmware", &["bin", "rom", "pup", "sprx", "mec"]);
+            .set_title(format!(
+                "اختر ملف أو حزمة بايوس لـ {} (.bin / .rom / .zip / .7z / .pup)",
+                console.display_name()
+            ))
+            .add_filter(
+                "PlayStation BIOS / Archive",
+                &["bin", "rom", "zip", "7z", "pup", "sprx", "mec"],
+            );
         dialog.pick_file().await.map(|f| f.path().to_path_buf())
     };
     #[cfg(not(windows))]
     let picked: Option<PathBuf> = None;
 
     let Some(source_path) = picked else {
-        return Err("لم يتم اختيار أي ملف".to_string());
+        return Err("لم يتم اختيار أي ملف بايوس".to_string());
     };
 
     let runtime_bios = app_runtime_root(&app)?.join("bios");
-    install_bios_file(console, &source_path, &runtime_bios)?;
+    tokio::task::spawn_blocking(move || install_bios_file(console, &source_path, &runtime_bios))
+        .await
+        .map_err(|e| format!("فشل معالجة ملف البيوس: {e}"))??;
     get_embedded_bios_status(app)
 }
 
@@ -137,10 +145,10 @@ async fn pick_and_audit_local_game(
     #[cfg(windows)]
     let picked = {
         let dialog = rfd::AsyncFileDialog::new()
-            .set_title("اختر ملف اللعبة الأصلي لفحصه وتثبيته (.iso / .chd / .bin / .pkg)")
+            .set_title("اختر ملف اللعبة أو الأرشيف المضغوط (.iso / .chd / .zip / .7z / .bin / .pkg)")
             .add_filter(
-                "PlayStation Game Files",
-                &["iso", "chd", "bin", "cue", "pkg", "pbp", "zip"],
+                "PlayStation Games & Archives",
+                &["iso", "chd", "zip", "7z", "cso", "bin", "cue", "pkg", "pbp"],
             );
         dialog.pick_file().await.map(|f| f.path().to_path_buf())
     };
@@ -151,17 +159,34 @@ async fn pick_and_audit_local_game(
         return Err("تم إلغاء اختيار الملف".to_string());
     };
 
-    let chosen_clone = chosen.clone();
-    let report = tokio::task::spawn_blocking(move || {
-        run_five_layer_security_audit(&chosen_clone, None, false, false)
+    let root = app_runtime_root(&app)?;
+    let target_console = console.unwrap_or(ConsoleGen::PS2);
+    let extract_dest = root.join("games").join(target_console.folder_slug());
+
+    let (bootable_disc, report) = tokio::task::spawn_blocking(move || -> Result<(PathBuf, SecurityAuditReport), String> {
+        let ext = chosen
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        // Automatically extract .zip or .7z game archives (like Spy vs. Spy.zip / .7z) safely before auditing the inner ISO!
+        let disc_path = if ext == "zip" || ext == "7z" {
+            extract_verified_game_archive(&chosen, &extract_dest)?
+        } else {
+            chosen
+        };
+
+        let audit = run_five_layer_security_audit(&disc_path, None, false, false);
+        Ok((disc_path, audit))
     })
     .await
-    .map_err(|e| format!("فشل الفحص الجنائي للملف: {e}"))?;
+    .map_err(|e| format!("فشل الفحص الجنائي للملف: {e}"))??;
 
-    let mut final_launch_path = chosen.clone();
+    let mut final_launch_path = bootable_disc;
     if report.safe_to_install {
-        if console == Some(ConsoleGen::PS1) {
-            final_launch_path = ensure_ps1_cue_sheet(&chosen);
+        if target_console == ConsoleGen::PS1 {
+            final_launch_path = ensure_ps1_cue_sheet(&final_launch_path);
         }
         if let Some(id) = game_id {
             save_persisted_game_path(&app, &id, &final_launch_path.to_string_lossy());
@@ -202,11 +227,11 @@ async fn download_verified_catalog_game(
     Ok(outcome)
 }
 
-/// Immediately launches a real PlayStation game in fullscreen:
-/// 1. Verifies the game file exists on disk;
-/// 2. Automatically downloads & extracts the official emulator (DuckStation / PCSX2 / RPCS3 / shadPS4) if not yet installed;
-/// 3. Provisions BIOS & writes optimal Vulkan + Controller + Multitap settings;
-/// 4. Spawns the real emulator process immediately!
+/// Immediately launches any PlayStation game (including Spy vs. Spy SLES-53078):
+/// - Auto-extracts if user passed a .zip/.7z;
+/// - Auto-downloads official PCSX2 / DuckStation / RPCS3 / shadPS4 if missing;
+/// - Prompts ONCE for a BIOS .bin/.zip/.7z if PS2/PS1 BIOS isn't in `bios/` yet;
+/// - Writes portable config & boots fullscreen!
 #[tauri::command]
 async fn prepare_and_launch_game(
     app: tauri::AppHandle,
@@ -215,10 +240,10 @@ async fn prepare_and_launch_game(
     preset: GraphicsPreset,
     serial_id: Option<String>,
 ) -> Result<LaunchCommandSpec, String> {
-    let game_file = PathBuf::from(&game_path);
+    let mut game_file = PathBuf::from(&game_path);
     if !game_file.exists() {
         return Err(format!(
-            "ملف اللعبة غير موجود على المسار المحدد ({}). قم بتحميل اللعبة أو ربط ملف الـ ISO/CHD أولاً.",
+            "ملف اللعبة غير موجود على المسار ({}). اختر ملف الـ ISO/CHD/ZIP أولاً.",
             game_file.display()
         ));
     }
@@ -226,6 +251,19 @@ async fn prepare_and_launch_game(
     let root = app_runtime_root(&app)?;
     let emulators_root = root.join("emulators");
     let bios_root = root.join("bios");
+
+    let ext = game_file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "zip" || ext == "7z" {
+        let dest = root.join("games").join(console.folder_slug());
+        let src = game_file.clone();
+        game_file = tokio::task::spawn_blocking(move || extract_verified_game_archive(&src, &dest))
+            .await
+            .map_err(|e| format!("فشل استخراج أرشيف اللعبة: {e}"))??;
+    }
 
     let resource_bios = app
         .path()
@@ -235,7 +273,32 @@ async fn prepare_and_launch_game(
         .join("bios");
     let _ = provision_and_check_bios(&resource_bios, &bios_root);
 
-    // Auto-install official emulator core from GitHub Releases if missing!
+    // For PS1 & PS2: if no BIOS binary is present yet, prompt ONCE so PCSX2/DuckStation never fails to boot!
+    if matches!(console, ConsoleGen::PS1 | ConsoleGen::PS2) && !has_usable_bios(console, &bios_root)
+    {
+        #[cfg(windows)]
+        {
+            let dialog = rfd::AsyncFileDialog::new()
+                .set_title(format!(
+                    "خطوة لمرة واحدة فقط: اختر ملف أو حزمة بايوس {} (.bin أو .zip أو .7z) لإقلاع اللعبة فوراً",
+                    console.display_name()
+                ))
+                .add_filter("PlayStation BIOS (.bin / .rom / .zip / .7z)", &["bin", "rom", "zip", "7z", "mec"]);
+            if let Some(picked_bios) = dialog.pick_file().await {
+                let b_path = picked_bios.path().to_path_buf();
+                let b_root = bios_root.clone();
+                tokio::task::spawn_blocking(move || install_bios_file(console, &b_path, &b_root))
+                    .await
+                    .map_err(|e| format!("فشل تثبيت البيوس: {e}"))??;
+            } else {
+                return Err(format!(
+                    "يحتاج محاكي {} إلى ملف BIOS (مثل scph39001.bin أو حزمة ps2_bios.zip) لمرة واحدة فقط لتشغيل اللعبة.",
+                    console.emulator_name()
+                ));
+            }
+        }
+    }
+
     let _installed_exe = ensure_emulator_installed(console, &emulators_root).await?;
 
     let mut spec = build_emulator_launch_spec(

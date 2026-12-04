@@ -465,7 +465,7 @@ export function App() {
             <Gamepad2 size={24} />
           </div>
           <div>
-            <div className="brand-title">SAUDI PLAY v1.1</div>
+            <div className="brand-title">SAUDI PLAY v1.2</div>
             <div className="brand-subtitle">
               لانشر سوني الحقيقي • Windows 10 &amp; 11 ({isTauriDesktop() ? 'وضع التشغيل الفوري نشط' : 'معاينة الويب'})
             </div>
@@ -632,7 +632,7 @@ export function App() {
                         ? 'العب الآن بملء الشاشة'
                         : selectedGame.source_kind === 'homebrew_direct'
                           ? 'العب الآن (تحميل تلقائي + تشغيل فوري)'
-                          : 'فحص وتشغيل قرص اللعبة (.iso / .chd)'}
+                          : 'اختر ملف اللعبة وشغّلها فوراً (.iso / .chd / .zip / .7z)'}
                     </span>
                   </button>
 
