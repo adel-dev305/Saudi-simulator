@@ -1,29 +1,27 @@
 use crate::bios_manager::ConsoleGen;
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GraphicsPreset {
-    /// 720p / 1080p native-fast for entry-level laptops & integrated GPUs
     Performance1080p,
-    /// 1440p (2K) 60FPS balanced preset for mid-range gaming PCs
     Balanced1440p,
-    /// 2160p (4K) + 16x Anisotropic Filtering + PGXP for high-end GPUs
     Ultra4k,
 }
 
 impl GraphicsPreset {
     pub fn upscale_multiplier(self, console: ConsoleGen) -> u32 {
         match (console, self) {
-            (ConsoleGen::PS1, GraphicsPreset::Performance1080p) => 3, // ~720p
-            (ConsoleGen::PS1, GraphicsPreset::Balanced1440p) => 5,    // ~1080p+
-            (ConsoleGen::PS1, GraphicsPreset::Ultra4k) => 9,          // 4K UHD
-            (ConsoleGen::PS2, GraphicsPreset::Performance1080p) => 2, // ~720p/1080p
-            (ConsoleGen::PS2, GraphicsPreset::Balanced1440p) => 4,    // 1440p 2K
-            (ConsoleGen::PS2, GraphicsPreset::Ultra4k) => 6,          // 4K UHD
-            (ConsoleGen::PS3, GraphicsPreset::Performance1080p) => 100, // 100% (720p native)
-            (ConsoleGen::PS3, GraphicsPreset::Balanced1440p) => 150,    // 1080p
-            (ConsoleGen::PS3, GraphicsPreset::Ultra4k) => 300,          // 4K UHD
+            (ConsoleGen::PS1, GraphicsPreset::Performance1080p) => 3,
+            (ConsoleGen::PS1, GraphicsPreset::Balanced1440p) => 5,
+            (ConsoleGen::PS1, GraphicsPreset::Ultra4k) => 9,
+            (ConsoleGen::PS2, GraphicsPreset::Performance1080p) => 2,
+            (ConsoleGen::PS2, GraphicsPreset::Balanced1440p) => 4,
+            (ConsoleGen::PS2, GraphicsPreset::Ultra4k) => 6,
+            (ConsoleGen::PS3, GraphicsPreset::Performance1080p) => 100,
+            (ConsoleGen::PS3, GraphicsPreset::Balanced1440p) => 150,
+            (ConsoleGen::PS3, GraphicsPreset::Ultra4k) => 300,
             (ConsoleGen::PS4, GraphicsPreset::Performance1080p) => 1080,
             (ConsoleGen::PS4, GraphicsPreset::Balanced1440p) => 1440,
             (ConsoleGen::PS4, GraphicsPreset::Ultra4k) => 2160,
@@ -37,25 +35,113 @@ pub struct LaunchCommandSpec {
     pub args: Vec<String>,
     pub config_file_path: PathBuf,
     pub generated_config_content: String,
+    pub launched_process_pid: Option<u32>,
 }
 
-/// Generates zero-config emulator configuration content (Vulkan renderer, embedded BIOS path,
-/// DualSense/XInput controller auto-binding, fullscreen no-GUI mode) and builds the exact Windows CLI launch command.
+/// Locates an installed emulator `.exe` inside `emulators_root/{duckstation,pcsx2,rpcs3,shadps4}`
+/// (handling both flat archives and single-subfolder extracted archives).
+pub fn find_emulator_executable(console: ConsoleGen, emulators_root: &Path) -> Option<PathBuf> {
+    let folder = match console {
+        ConsoleGen::PS1 => "duckstation",
+        ConsoleGen::PS2 => "pcsx2",
+        ConsoleGen::PS3 => "rpcs3",
+        ConsoleGen::PS4 => "shadps4",
+    };
+    let base = emulators_root.join(folder);
+    if !base.exists() {
+        return None;
+    }
+
+    search_exe_recursive(&base, console, 0)
+}
+
+fn search_exe_recursive(dir: &Path, console: ConsoleGen, depth: u8) -> Option<PathBuf> {
+    if depth > 3 {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            subdirs.push(p);
+        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            let matched = match console {
+                ConsoleGen::PS1 => lower.starts_with("duckstation") && lower.ends_with(".exe") && !lower.contains("nogui"),
+                ConsoleGen::PS2 => lower.starts_with("pcsx2") && lower.ends_with(".exe"),
+                ConsoleGen::PS3 => lower == "rpcs3.exe",
+                ConsoleGen::PS4 => lower == "shadps4.exe",
+            };
+            if matched {
+                return Some(p);
+            }
+        }
+    }
+
+    for sub in subdirs {
+        if let Some(found) = search_exe_recursive(&sub, console, depth + 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Ensures single-track raw `.bin` PlayStation 1 games have a companion `.cue` sheet so DuckStation boots immediately.
+pub fn ensure_ps1_cue_sheet(game_path: &Path) -> PathBuf {
+    let is_bin = game_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("bin"))
+        .unwrap_or(false);
+    if !is_bin {
+        return game_path.to_path_buf();
+    }
+
+    let cue_path = game_path.with_extension("cue");
+    if !cue_path.exists() {
+        if let Some(bin_name) = game_path.file_name().and_then(|n| n.to_str()) {
+            let cue_content =
+                format!("FILE \"{bin_name}\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n");
+            let _ = fs::write(&cue_path, cue_content);
+        }
+    }
+    if cue_path.exists() {
+        cue_path
+    } else {
+        game_path.to_path_buf()
+    }
+}
+
+/// Generates zero-config emulator configuration content (including Spy vs. Spy SLES-53078 4-player Multitap & Widescreen support)
+/// right next to the discovered emulator binary.
 pub fn build_emulator_launch_spec(
     console: ConsoleGen,
     emulators_root: &Path,
     bios_root: &Path,
     game_path: &Path,
     preset: GraphicsPreset,
+    serial_hint: Option<&str>,
 ) -> LaunchCommandSpec {
     let scale = preset.upscale_multiplier(console);
     let bios_dir = bios_root.join(console.folder_slug());
+    let discovered_exe = find_emulator_executable(console, emulators_root);
+
+    let is_spy_vs_spy = serial_hint
+        .map(|s| s.eq_ignore_ascii_case("SLES-53078"))
+        .unwrap_or(false);
 
     match console {
         ConsoleGen::PS1 => {
-            let dir = emulators_root.join("duckstation");
-            let exe = dir.join("duckstation-qt-x64-ReleaseLTCG.exe");
-            let cfg_path = dir.join("settings.ini");
+            let boot_target = ensure_ps1_cue_sheet(game_path);
+            let exe = discovered_exe.unwrap_or_else(|| {
+                emulators_root
+                    .join("duckstation")
+                    .join("duckstation-qt-x64-ReleaseLTCG.exe")
+            });
+            let emu_dir = exe.parent().unwrap_or(emulators_root).to_path_buf();
+            let cfg_path = emu_dir.join("settings.ini");
             let cfg = format!(
                 "[Main]\n\
                  SetupWizardIncomplete = false\n\
@@ -78,7 +164,9 @@ pub fn build_emulator_launch_spec(
                  Cross = SDL-0/+A\n\
                  Circle = SDL-0/+B\n\
                  Square = SDL-0/+X\n\
-                 Triangle = SDL-0/+Y\n",
+                 Triangle = SDL-0/+Y\n\
+                 Start = SDL-0/Start\n\
+                 Select = SDL-0/Back\n",
                 bios_dir.display(),
                 scale
             );
@@ -88,16 +176,18 @@ pub fn build_emulator_launch_spec(
                     "-batch".to_string(),
                     "-fullscreen".to_string(),
                     "--".to_string(),
-                    game_path.to_string_lossy().to_string(),
+                    boot_target.to_string_lossy().to_string(),
                 ],
                 config_file_path: cfg_path,
                 generated_config_content: cfg,
+                launched_process_pid: None,
             }
         }
         ConsoleGen::PS2 => {
-            let dir = emulators_root.join("pcsx2");
-            let exe = dir.join("pcsx2-qt.exe");
-            let cfg_path = dir.join("inis").join("PCSX2.ini");
+            let exe = discovered_exe
+                .unwrap_or_else(|| emulators_root.join("pcsx2").join("pcsx2-qt.exe"));
+            let emu_dir = exe.parent().unwrap_or(emulators_root).to_path_buf();
+            let cfg_path = emu_dir.join("inis").join("PCSX2.ini");
             let cfg = format!(
                 "[UI]\n\
                  SetupWizardIncomplete = false\n\
@@ -106,11 +196,14 @@ pub fn build_emulator_launch_spec(
                  [Folders]\n\
                  Bios = {}\n\n\
                  [EmuCore]\n\
-                 EnableFastBoot = true\n\n\
+                 EnableFastBoot = true\n\
+                 EnableWideScreenPatches = true\n\n\
                  [EmuCore/GS]\n\
                  Renderer = 14\n\
                  upscale_multiplier = {}\n\
                  MaxAnisotropy = 16\n\n\
+                 [Pad]\n\
+                 MultitapPort1 = {}\n\n\
                  [Pad1]\n\
                  Type = DualShock2\n\
                  Up = SDL-0/DPadUp\n\
@@ -120,9 +213,12 @@ pub fn build_emulator_launch_spec(
                  Cross = SDL-0/FaceSouth\n\
                  Circle = SDL-0/FaceEast\n\
                  Square = SDL-0/FaceWest\n\
-                 Triangle = SDL-0/FaceNorth\n",
+                 Triangle = SDL-0/FaceNorth\n\
+                 Start = SDL-0/Start\n\
+                 Select = SDL-0/Back\n",
                 bios_dir.display(),
-                scale
+                scale,
+                is_spy_vs_spy
             );
             LaunchCommandSpec {
                 executable: exe,
@@ -134,12 +230,14 @@ pub fn build_emulator_launch_spec(
                 ],
                 config_file_path: cfg_path,
                 generated_config_content: cfg,
+                launched_process_pid: None,
             }
         }
         ConsoleGen::PS3 => {
-            let dir = emulators_root.join("rpcs3");
-            let exe = dir.join("rpcs3.exe");
-            let cfg_path = dir.join("config.yml");
+            let exe =
+                discovered_exe.unwrap_or_else(|| emulators_root.join("rpcs3").join("rpcs3.exe"));
+            let emu_dir = exe.parent().unwrap_or(emulators_root).to_path_buf();
+            let cfg_path = emu_dir.join("config.yml");
             let cfg = format!(
                 "Core:\n\
                  \x20 PPU Decoder: Recompiler (LLVM)\n\
@@ -163,12 +261,14 @@ pub fn build_emulator_launch_spec(
                 ],
                 config_file_path: cfg_path,
                 generated_config_content: cfg,
+                launched_process_pid: None,
             }
         }
         ConsoleGen::PS4 => {
-            let dir = emulators_root.join("shadps4");
-            let exe = dir.join("shadPS4.exe");
-            let cfg_path = dir.join("user").join("config.toml");
+            let exe = discovered_exe
+                .unwrap_or_else(|| emulators_root.join("shadps4").join("shadPS4.exe"));
+            let emu_dir = exe.parent().unwrap_or(emulators_root).to_path_buf();
+            let cfg_path = emu_dir.join("user").join("config.toml");
             let (width, height) = match scale {
                 1080 => (1920, 1080),
                 1440 => (2560, 1440),
@@ -193,6 +293,7 @@ pub fn build_emulator_launch_spec(
                 args: vec![game_path.to_string_lossy().to_string()],
                 config_file_path: cfg_path,
                 generated_config_content: cfg,
+                launched_process_pid: None,
             }
         }
     }

@@ -1,5 +1,6 @@
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -8,19 +9,21 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HashVerificationResult {
     pub computed_sha256: String,
+    pub computed_sha1: String,
     pub expected_sha256: String,
     pub matches: bool,
 }
 
-/// Streams any file (even 50+ GB PS4 PKG files) in 64 KiB chunks to compute its exact SHA-256 digest
-/// with negligible RAM usage, comparing against the verified catalog Redump/No-Intro digest.
+/// Streams any file in 64 KiB chunks to compute BOTH SHA-256 and SHA-1 digests simultaneously
+/// (allowing instant matching against both SHA-256 catalogs and Redump.org SHA-1 preservation databases).
 pub fn compute_and_verify_sha256(
     path: &Path,
     expected_sha256_hex: &str,
 ) -> std::io::Result<HashVerificationResult> {
     let file = File::open(path)?;
     let mut reader = BufReader::with_capacity(64 * 1024, file);
-    let mut hasher = Sha256::new();
+    let mut hasher256 = Sha256::new();
+    let mut hasher1 = Sha1::new();
     let mut buffer = [0u8; 64 * 1024];
 
     loop {
@@ -28,22 +31,25 @@ pub fn compute_and_verify_sha256(
         if count == 0 {
             break;
         }
-        hasher.update(&buffer[..count]);
+        hasher256.update(&buffer[..count]);
+        hasher1.update(&buffer[..count]);
     }
 
-    let computed = hex::encode(hasher.finalize());
+    let computed256 = hex::encode(hasher256.finalize());
+    let computed1 = hex::encode(hasher1.finalize());
     let normalized_expected = expected_sha256_hex.trim().to_ascii_lowercase();
-    let matches = computed == normalized_expected;
+    let matches = !normalized_expected.is_empty()
+        && (computed256 == normalized_expected || computed1 == normalized_expected);
 
     Ok(HashVerificationResult {
-        computed_sha256: computed,
+        computed_sha256: computed256,
+        computed_sha1: computed1,
         expected_sha256: normalized_expected,
         matches,
     })
 }
 
-/// Verifies an Ed25519 cryptographic signature on a remote `catalog.json` payload so attackers
-/// cannot tamper with download URLs or SHA-256 checksums in transit.
+/// Verifies an Ed25519 cryptographic signature on a remote `catalog.json` payload.
 pub fn verify_catalog_signature(
     payload_bytes: &[u8],
     signature_hex: &str,

@@ -1,4 +1,5 @@
 use crate::bios_manager::ConsoleGen;
+use crate::emulators::ensure_ps1_cue_sheet;
 use crate::security::quarantine::{run_five_layer_security_audit, SecurityAuditReport};
 use futures_util::StreamExt;
 use reqwest::header::RANGE;
@@ -29,9 +30,8 @@ pub struct VerifiedDownloadOutcome {
     pub promoted_game_path: Option<PathBuf>,
 }
 
-/// Downloads a game file over HTTPS into an isolated `.part_download` file inside `quarantine_dir`
-/// (with automatic HTTP Range resume if partially downloaded), then runs the mandatory 5-Layer Security
-/// Shield before moving the verified file into `games_library_dir/{ps1..ps4}/`.
+/// Downloads a real game file over HTTPS into `quarantine_dir/*.part_download`, runs the mandatory
+/// 5-Layer Security Shield + Redump/SHA-256 verification, and moves it into `games_library_dir/{ps1..ps4}/`!
 pub async fn download_and_audit_game(
     entry: &CatalogGameEntry,
     quarantine_dir: &Path,
@@ -58,9 +58,13 @@ pub async fn download_and_audit_game(
         .map(|m| m.len())
         .unwrap_or(0);
 
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .user_agent("SaudiPlayLauncher/1.1.0")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
     let mut req = client.get(&entry.download_url);
-    if existing_len > 0 && existing_len < entry.size_bytes {
+    if existing_len > 0 && (entry.size_bytes == 0 || existing_len < entry.size_bytes) {
         req = req.header(RANGE, format!("bytes={existing_len}-"));
     }
 
@@ -97,11 +101,15 @@ pub async fn download_and_audit_game(
         .map_err(|e| format!("فشل إغلاق الملف المؤقت: {e}"))?;
     drop(out_file);
 
-    // Run mandatory 5-Layer Security Pipeline BEFORE moving out of quarantine
     let q_clone = quarantine_path.clone();
     let expected_hash = entry.sha256.clone();
     let audit_report = tokio::task::spawn_blocking(move || {
-        run_five_layer_security_audit(&q_clone, Some(&expected_hash), catalog_signature_verified, true)
+        let expected_opt = if expected_hash.trim().is_empty() {
+            None
+        } else {
+            Some(expected_hash.as_str())
+        };
+        run_five_layer_security_audit(&q_clone, expected_opt, catalog_signature_verified, true)
     })
     .await
     .map_err(|e| format!("فشل تشغيل فاحص الأمان: {e}"))?;
@@ -125,12 +133,21 @@ pub async fn download_and_audit_game(
         .collect();
     let final_path = target_console_dir.join(format!("{}.{clean_ext}", safe_stem));
 
+    if final_path.exists() {
+        let _ = fs::remove_file(&final_path).await;
+    }
     fs::rename(&quarantine_path, &final_path)
         .await
         .map_err(|e| format!("فشل نقل اللعبة المفحوصة إلى المكتبة: {e}"))?;
 
+    let launch_ready_path = if entry.console == ConsoleGen::PS1 {
+        ensure_ps1_cue_sheet(&final_path)
+    } else {
+        final_path
+    };
+
     Ok(VerifiedDownloadOutcome {
         audit_report,
-        promoted_game_path: Some(final_path),
+        promoted_game_path: Some(launch_ready_path),
     })
 }

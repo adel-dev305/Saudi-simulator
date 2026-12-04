@@ -1,14 +1,28 @@
-use saudi_core::bios_manager::{provision_and_check_bios, BiosStatusEntry, ConsoleGen};
+use saudi_core::bios_manager::{
+    install_bios_file, provision_and_check_bios, BiosStatusEntry, ConsoleGen,
+};
 use saudi_core::downloader::{download_and_audit_game, CatalogGameEntry, VerifiedDownloadOutcome};
-use saudi_core::emulators::{build_emulator_launch_spec, GraphicsPreset, LaunchCommandSpec};
+use saudi_core::emulator_installer::{
+    check_all_emulators_installed, ensure_emulator_installed, EmulatorInstallStatus,
+};
+use saudi_core::emulators::{
+    build_emulator_launch_spec, ensure_ps1_cue_sheet, GraphicsPreset, LaunchCommandSpec,
+};
 use saudi_core::hardware::{inspect_host_hardware, HardwareCapabilities};
 use saudi_core::security::quarantine::{run_five_layer_security_audit, SecurityAuditReport};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use tauri::Manager;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalGameImportOutcome {
+    pub chosen_path: String,
+    pub audit_report: SecurityAuditReport,
+}
+
 fn app_runtime_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    // Support Portable Mode automatically if `portable.flag` exists next to the Windows .exe
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(exe_dir) = exe_path.parent() {
             if exe_dir.join("portable.flag").exists() {
@@ -21,9 +35,59 @@ fn app_runtime_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("Failed resolving app data dir: {e}"))
 }
 
+fn persisted_paths_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let root = app_runtime_root(app)?;
+    std::fs::create_dir_all(&root).map_err(|e| format!("Failed creating runtime dir: {e}"))?;
+    Ok(root.join("installed_games_map.json"))
+}
+
+fn load_persisted_game_paths(app: &tauri::AppHandle) -> HashMap<String, String> {
+    let Ok(file) = persisted_paths_file(app) else {
+        return HashMap::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(file) else {
+        return HashMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn save_persisted_game_path(app: &tauri::AppHandle, game_id: &str, real_path: &str) {
+    let mut map = load_persisted_game_paths(app);
+    map.insert(game_id.to_string(), real_path.to_string());
+    if let Ok(file) = persisted_paths_file(app) {
+        if let Ok(json) = serde_json::to_string_pretty(&map) {
+            let _ = std::fs::write(file, json);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_installed_game_paths(app: tauri::AppHandle) -> HashMap<String, String> {
+    let mut map = load_persisted_game_paths(&app);
+    // Prune entries whose files were moved or deleted from disk
+    map.retain(|_, p| std::path::Path::new(p).exists());
+    map
+}
+
 #[tauri::command]
 fn get_hardware_capabilities() -> HardwareCapabilities {
     inspect_host_hardware()
+}
+
+#[tauri::command]
+fn get_emulators_status(app: tauri::AppHandle) -> Result<Vec<EmulatorInstallStatus>, String> {
+    let emu_root = app_runtime_root(&app)?.join("emulators");
+    Ok(check_all_emulators_installed(&emu_root))
+}
+
+#[tauri::command]
+async fn install_emulator_core(
+    app: tauri::AppHandle,
+    console: ConsoleGen,
+) -> Result<String, String> {
+    let emu_root = app_runtime_root(&app)?.join("emulators");
+    let exe = ensure_emulator_installed(console, &emu_root).await?;
+    Ok(exe.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -38,6 +102,76 @@ fn get_embedded_bios_status(app: tauri::AppHandle) -> Result<Vec<BiosStatusEntry
 
     provision_and_check_bios(&resource_bios, &runtime_bios)
         .map_err(|e| format!("BIOS provisioning error: {e}"))
+}
+
+#[tauri::command]
+async fn pick_and_install_bios(
+    app: tauri::AppHandle,
+    console: ConsoleGen,
+) -> Result<Vec<BiosStatusEntry>, String> {
+    #[cfg(windows)]
+    let picked = {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title(format!("اختر ملف النظام / BIOS لـ {}", console.display_name()))
+            .add_filter("PlayStation BIOS / Firmware", &["bin", "rom", "pup", "sprx", "mec"]);
+        dialog.pick_file().await.map(|f| f.path().to_path_buf())
+    };
+    #[cfg(not(windows))]
+    let picked: Option<PathBuf> = None;
+
+    let Some(source_path) = picked else {
+        return Err("لم يتم اختيار أي ملف".to_string());
+    };
+
+    let runtime_bios = app_runtime_root(&app)?.join("bios");
+    install_bios_file(console, &source_path, &runtime_bios)?;
+    get_embedded_bios_status(app)
+}
+
+#[tauri::command]
+async fn pick_and_audit_local_game(
+    app: tauri::AppHandle,
+    game_id: Option<String>,
+    console: Option<ConsoleGen>,
+) -> Result<LocalGameImportOutcome, String> {
+    #[cfg(windows)]
+    let picked = {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("اختر ملف اللعبة الأصلي لفحصه وتثبيته (.iso / .chd / .bin / .pkg)")
+            .add_filter(
+                "PlayStation Game Files",
+                &["iso", "chd", "bin", "cue", "pkg", "pbp", "zip"],
+            );
+        dialog.pick_file().await.map(|f| f.path().to_path_buf())
+    };
+    #[cfg(not(windows))]
+    let picked: Option<PathBuf> = None;
+
+    let Some(chosen) = picked else {
+        return Err("تم إلغاء اختيار الملف".to_string());
+    };
+
+    let chosen_clone = chosen.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        run_five_layer_security_audit(&chosen_clone, None, false, false)
+    })
+    .await
+    .map_err(|e| format!("فشل الفحص الجنائي للملف: {e}"))?;
+
+    let mut final_launch_path = chosen.clone();
+    if report.safe_to_install {
+        if console == Some(ConsoleGen::PS1) {
+            final_launch_path = ensure_ps1_cue_sheet(&chosen);
+        }
+        if let Some(id) = game_id {
+            save_persisted_game_path(&app, &id, &final_launch_path.to_string_lossy());
+        }
+    }
+
+    Ok(LocalGameImportOutcome {
+        chosen_path: final_launch_path.to_string_lossy().to_string(),
+        audit_report: report,
+    })
 }
 
 #[tauri::command]
@@ -61,42 +195,75 @@ async fn download_verified_catalog_game(
     let root = app_runtime_root(&app)?;
     let quarantine_dir = root.join("quarantine");
     let games_dir = root.join("games");
-    download_and_audit_game(&entry, &quarantine_dir, &games_dir, true).await
+    let outcome = download_and_audit_game(&entry, &quarantine_dir, &games_dir, true).await?;
+    if let Some(ref p) = outcome.promoted_game_path {
+        save_persisted_game_path(&app, &entry.id, &p.to_string_lossy());
+    }
+    Ok(outcome)
 }
 
+/// Immediately launches a real PlayStation game in fullscreen:
+/// 1. Verifies the game file exists on disk;
+/// 2. Automatically downloads & extracts the official emulator (DuckStation / PCSX2 / RPCS3 / shadPS4) if not yet installed;
+/// 3. Provisions BIOS & writes optimal Vulkan + Controller + Multitap settings;
+/// 4. Spawns the real emulator process immediately!
 #[tauri::command]
-fn prepare_and_launch_game(
+async fn prepare_and_launch_game(
     app: tauri::AppHandle,
     console: ConsoleGen,
     game_path: String,
     preset: GraphicsPreset,
+    serial_id: Option<String>,
 ) -> Result<LaunchCommandSpec, String> {
+    let game_file = PathBuf::from(&game_path);
+    if !game_file.exists() {
+        return Err(format!(
+            "ملف اللعبة غير موجود على المسار المحدد ({}). قم بتحميل اللعبة أو ربط ملف الـ ISO/CHD أولاً.",
+            game_file.display()
+        ));
+    }
+
     let root = app_runtime_root(&app)?;
     let emulators_root = root.join("emulators");
     let bios_root = root.join("bios");
 
-    let spec = build_emulator_launch_spec(
+    let resource_bios = app
+        .path()
+        .resource_dir()
+        .unwrap_or_else(|_| PathBuf::from("resources"))
+        .join("resources")
+        .join("bios");
+    let _ = provision_and_check_bios(&resource_bios, &bios_root);
+
+    // Auto-install official emulator core from GitHub Releases if missing!
+    let _installed_exe = ensure_emulator_installed(console, &emulators_root).await?;
+
+    let mut spec = build_emulator_launch_spec(
         console,
         &emulators_root,
         &bios_root,
-        std::path::Path::new(&game_path),
+        &game_file,
         preset,
+        serial_id.as_deref(),
     );
 
     if let Some(parent) = spec.config_file_path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed creating emulator config dir: {e}"))?;
+            .map_err(|e| format!("فشل إنشاء مجلد إعدادات المحاكي: {e}"))?;
     }
     std::fs::write(&spec.config_file_path, &spec.generated_config_content)
-        .map_err(|e| format!("Failed writing auto-generated emulator config: {e}"))?;
+        .map_err(|e| format!("فشل كتابة ملف الإعدادات التلقائي: {e}"))?;
 
-    if spec.executable.exists() {
-        Command::new(&spec.executable)
-            .args(&spec.args)
-            .spawn()
-            .map_err(|e| format!("Failed launching {}: {e}", console.emulator_name()))?;
+    let mut cmd = Command::new(&spec.executable);
+    if let Some(emu_dir) = spec.executable.parent() {
+        cmd.current_dir(emu_dir);
     }
+    let child = cmd
+        .args(&spec.args)
+        .spawn()
+        .map_err(|e| format!("فشل إقلاع المحاكي {}: {e}", console.emulator_name()))?;
 
+    spec.launched_process_pid = Some(child.id());
     Ok(spec)
 }
 
@@ -104,8 +271,13 @@ fn prepare_and_launch_game(
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            get_installed_game_paths,
             get_hardware_capabilities,
+            get_emulators_status,
+            install_emulator_core,
             get_embedded_bios_status,
+            pick_and_install_bios,
+            pick_and_audit_local_game,
             audit_local_game_file,
             download_verified_catalog_game,
             prepare_and_launch_game

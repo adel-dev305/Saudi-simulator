@@ -52,8 +52,7 @@ pub struct BiosStatusEntry {
 }
 
 /// Provisions pre-bundled BIOS & Firmware files from Tauri's embedded `resources/bios/{ps1..ps4}` directory
-/// into the active user runtime directory (`%LOCALAPPDATA%\SaudiSimulator\bios\{ps1..ps4}`),
-/// performing self-healing restoration if any file is missing.
+/// AND automatically discovers any existing BIOS files in `%USERPROFILE%\Documents\{PCSX2,DuckStation}\bios` on Windows 10/11!
 pub fn provision_and_check_bios(
     embedded_resources_root: &Path,
     runtime_bios_root: &Path,
@@ -71,21 +70,27 @@ pub fn provision_and_check_bios(
         let dst_dir = runtime_bios_root.join(slug);
         fs::create_dir_all(&dst_dir)?;
 
-        // Self-healing copy: copy any bundled resource files missing in runtime_bios_root
+        // 1. Copy bundled files from embedded resources
         if src_dir.exists() {
             copy_missing_files(&src_dir, &dst_dir)?;
         }
 
-        // Ensure PS1 always has at least the embedded HLE OpenBIOS manifest provisioned out-of-the-box
+        // 2. Auto-discover any existing user BIOS in Windows Documents\{DuckStation,PCSX2}\bios
+        for candidate in windows_existing_bios_dirs(console) {
+            if candidate.exists() {
+                let _ = copy_missing_files(&candidate, &dst_dir);
+            }
+        }
+
         if console == ConsoleGen::PS1 {
             let hle_manifest = dst_dir.join("openbios-ps1-hle.manifest.json");
             if !hle_manifest.exists() {
                 fs::write(
                     &hle_manifest,
                     serde_json::to_string_pretty(&serde_json::json!({
-                        "bios_type": "Embedded OpenBIOS / DuckStation FastBoot HLE",
+                        "bios_type": "Embedded OpenBIOS / DuckStation FastBoot",
                         "region": "Region-Free (NTSC-U / PAL / NTSC-J)",
-                        "version": "1.0.0-bundled",
+                        "version": "1.1.0-bundled",
                         "auto_injected": true
                     }))
                     .unwrap_or_default(),
@@ -105,44 +110,42 @@ pub fn provision_and_check_bios(
 
         let (embedded_ready, mode_label_ar) = match console {
             ConsoleGen::PS1 => (
-                true,
+                has_binary_bios,
                 if has_binary_bios {
-                    "مدمج وجاهز تلقائياً (SCPH + OpenBIOS)".to_string()
+                    "ملف البيوس جاهز ومحقون تلقائياً في DuckStation ✓".to_string()
                 } else {
-                    "مدمج وجاهز تلقائياً (OpenBIOS HLE الداخلي)".to_string()
+                    "مجلد البيوس مهيأ (اضغط «استيراد BIOS» لإضافة scph5501.bin إن طلب المحاكي)".to_string()
                 },
             ),
             ConsoleGen::PS2 => (
                 has_binary_bios,
                 if has_binary_bios {
-                    "مدمج ومحقون تلقائياً في PCSX2".to_string()
+                    "ملف PS2 BIOS جاهز ومربوط تلقائياً بـ PCSX2 لتشغيل Spy vs. Spy وجميع الألعاب ✓".to_string()
                 } else {
-                    "مجلد الحزمة المدمجة مهيأ (ضع حزمة PS2 BIOS في resources/bios/ps2 للبناء الكامل)"
-                        .to_string()
+                    "جاهز للربط التلقائي (اضغط «استيراد BIOS» لاختيار ملف SCPH الخاص بـ PS2 مرة واحدة فقط)".to_string()
                 },
             ),
             ConsoleGen::PS3 => (
                 has_binary_bios,
                 if has_binary_bios {
-                    "تحديث النظام PS3UPDAT.PUP مدمج وجاهز للتثبيت الصامت".to_string()
+                    "تحديث النظام PS3UPDAT.PUP جاهز ومربوط بـ RPCS3 ✓".to_string()
                 } else {
-                    "مهيأ للتثبيت التلقائي الصامت لـ PS3UPDAT.PUP عند أول إقلاع".to_string()
+                    "مهيأ لاستيراد وتثبيت PS3UPDAT.PUP تلقائياً".to_string()
                 },
             ),
             ConsoleGen::PS4 => (
                 has_binary_bios,
                 if has_binary_bios {
-                    "وحدات النظام sys_modules مدمجة ومربوطة بـ shadPS4".to_string()
+                    "وحدات النظام sys_modules جاهزة ومربوطة بـ shadPS4 ✓".to_string()
                 } else {
-                    "مهيأ لربط حزمة sys_modules المدمجة تلقائياً".to_string()
+                    "مهيأ لربط ملفات sys_modules تلقائياً".to_string()
                 },
             ),
         };
 
-        // Verify readable SHA-256 on all provisioned files
-        let integrity_verified = detected_files.iter().all(|f| {
-            compute_and_verify_sha256(&dst_dir.join(f), "").is_ok()
-        });
+        let integrity_verified = detected_files
+            .iter()
+            .all(|f| compute_and_verify_sha256(&dst_dir.join(f), "").is_ok());
 
         statuses.push(BiosStatusEntry {
             console,
@@ -156,6 +159,34 @@ pub fn provision_and_check_bios(
     }
 
     Ok(statuses)
+}
+
+pub fn install_bios_file(
+    console: ConsoleGen,
+    source_file: &Path,
+    runtime_bios_root: &Path,
+) -> Result<String, String> {
+    let dst_dir = runtime_bios_root.join(console.folder_slug());
+    fs::create_dir_all(&dst_dir).map_err(|e| format!("فشل إنشاء مجلد البيوس: {e}"))?;
+    let name = source_file
+        .file_name()
+        .ok_or_else(|| "اسم ملف غير صالح".to_string())?;
+    let target = dst_dir.join(name);
+    fs::copy(source_file, &target).map_err(|e| format!("فشل نسخ ملف البيوس: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+fn windows_existing_bios_dirs(console: ConsoleGen) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let docs = PathBuf::from(&profile).join("Documents");
+        match console {
+            ConsoleGen::PS1 => out.push(docs.join("DuckStation").join("bios")),
+            ConsoleGen::PS2 => out.push(docs.join("PCSX2").join("bios")),
+            _ => {}
+        }
+    }
+    out
 }
 
 fn copy_missing_files(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -182,7 +213,7 @@ fn list_non_hidden_files(dir: &Path) -> Vec<String> {
         .filter_map(|e| e.ok())
         .filter(|e| e.path().is_file())
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !n.starts_with('.'))
+        .filter(|n| !n.starts_with('.') && !n.eq_ignore_ascii_case("readme.md"))
         .collect();
     names.sort();
     names

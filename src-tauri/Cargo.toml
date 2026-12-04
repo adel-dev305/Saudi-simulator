@@ -1,6 +1,6 @@
 [package]
 name = "saudi-play-launcher"
-version = "1.0.0"
+version = "1.1.0"
 description = "Saudi Play Unified PlayStation (PS1/PS2/PS3/PS4) Emulator Launcher for Windows 10 & 11"
 authors = ["adel-dev305"]
 license = "Apache-2.0"
@@ -19,3 +19,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.42", features = ["fs", "process", "rt-multi-thread"] }
 saudi-core = { path = "../crates/saudi-core" }
+
+[target.'cfg(windows)'.dependencies]
+rfd = "0.15"

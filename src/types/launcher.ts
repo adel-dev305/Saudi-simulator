@@ -25,6 +25,14 @@ export interface BiosStatusEntry {
   integrity_verified: boolean;
 }
 
+export interface EmulatorInstallStatus {
+  console: ConsoleGen;
+  emulator_name: string;
+  installed: boolean;
+  executable_path: string | null;
+  version_hint: string;
+}
+
 export interface SecurityLayerCheck {
   layer_number: number;
   layer_name_ar: string;
@@ -37,6 +45,10 @@ export interface SecurityAuditReport {
   safe_to_install: boolean;
   quarantined_deleted: boolean;
   computed_sha256: string | null;
+  computed_sha1?: string | null;
+  extracted_serial?: string | null;
+  matched_official_title?: string | null;
+  redump_verified?: boolean;
   detected_format: string | null;
   layers: SecurityLayerCheck[];
   summary_ar: string;
@@ -53,11 +65,14 @@ export interface CatalogGameEntry {
   size_label: string;
   container_ext: string;
   sha256: string;
+  redump_sha1?: string;
   download_url: string;
+  source_kind: 'homebrew_direct' | 'verified_disc_profile' | 'user_imported';
   cover_image: string;
   release_year: number;
   genre_ar: string;
   installed: boolean;
+  real_file_path?: string;
   playtime_hours: number;
   target_fps: string;
 }
@@ -67,4 +82,15 @@ export interface LaunchCommandSpec {
   args: string[];
   config_file_path: string;
   generated_config_content: string;
+  launched_process_pid?: number | null;
+}
+
+export interface VerifiedDownloadOutcome {
+  audit_report: SecurityAuditReport;
+  promoted_game_path: string | null;
+}
+
+export interface LocalGameImportOutcome {
+  chosen_path: string;
+  audit_report: SecurityAuditReport;
 }
