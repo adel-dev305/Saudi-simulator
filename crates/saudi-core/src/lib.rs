@@ -4,6 +4,7 @@ pub mod emulator_installer;
 pub mod emulators;
 pub mod hardware;
 pub mod security;
+pub mod updater;
 
 #[cfg(test)]
 mod tests {
@@ -11,11 +12,13 @@ mod tests {
     use crate::emulators::{build_emulator_launch_spec, GraphicsPreset};
     use crate::hardware::inspect_host_hardware;
     use crate::security::archive_guard::{audit_zip_archive, ArchiveAuditResult};
+    use crate::security::defender_scan::{status_from_mpcmdrun_output, DefenderScanStatus};
     use crate::security::hash_verifier::{compute_and_verify_sha256, verify_catalog_signature};
     use crate::security::magic_inspector::{
         inspect_file_magic, DetectedFormat, MagicInspectionVerdict,
     };
     use crate::security::quarantine::run_five_layer_security_audit;
+    use crate::updater::is_newer_version;
     use ed25519_dalek::{Signer, SigningKey};
     use sha2::{Digest, Sha256};
     use std::fs;
@@ -23,6 +26,33 @@ mod tests {
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
+
+    #[test]
+    fn handles_mpcmdrun_0x80004005_error_gracefully_without_false_threat() {
+        let user_screenshot_error = "[Failed][0x80004005] Unspecified error CmdTool: Failed with hr = 0x80004005. Check C:\\Users\\test\\AppData\\Local\\Temp\\MpCmdRun.log for more information";
+        let status = status_from_mpcmdrun_output(Some(2), user_screenshot_error);
+        assert!(
+            matches!(status, DefenderScanStatus::EngineUnavailable { .. }),
+            "0x80004005 service failure must NOT be treated as ThreatDetected"
+        );
+
+        let genuine_threat = "Scan starting...\nScanning file.iso found 1 threats.\nThreat  Trojan:Win32/Fake was found.";
+        let threat_status = status_from_mpcmdrun_output(Some(2), genuine_threat);
+        assert!(matches!(
+            threat_status,
+            DefenderScanStatus::ThreatDetected { .. }
+        ));
+    }
+
+    #[test]
+    fn compares_release_semver_accurately_for_auto_updater() {
+        assert!(is_newer_version("1.3.0", "v1.4.0"));
+        assert!(is_newer_version("1.3.0", "1.3.1"));
+        assert!(is_newer_version("1.3.0", "v2.0.0"));
+        assert!(is_newer_version("1.3.0", "v1.10.0"));
+        assert!(!is_newer_version("1.3.0", "v1.3.0"));
+        assert!(!is_newer_version("1.3.0", "v1.2.0"));
+    }
 
     #[test]
     fn blocks_disguised_windows_exe_pretending_to_be_spy_vs_spy_iso() {
@@ -49,7 +79,6 @@ mod tests {
         let dir = tempdir().unwrap();
         let clean_iso = dir.path().join("Spy vs. Spy (Europe).iso");
 
-        // Build a valid minimal ISO9660 layout ("CD001" at 0x8001) + PS2 SYSTEM.CNF (`BOOT2 = cdrom0:\SLES_530.78;1`)
         let mut iso_bytes = vec![0u8; 0x9000];
         iso_bytes[0x8001..0x8006].copy_from_slice(b"CD001");
         let sys_cnf = b"BOOT2 = cdrom0:\\SLES_530.78;1\r\nVER = 1.01\r\nVMODE = PAL\r\n";
@@ -65,7 +94,6 @@ mod tests {
             .unwrap_or("")
             .contains("Spy vs. Spy"));
 
-        // Verify Spy vs. Spy auto-enables MultitapPort1 = true in PCSX2.ini
         let spec = build_emulator_launch_spec(
             ConsoleGen::PS2,
             dir.path(),
@@ -77,8 +105,10 @@ mod tests {
         assert!(spec
             .generated_config_content
             .contains("MultitapPort1 = true"));
+        assert!(spec
+            .generated_config_content
+            .contains("SettingsVersion = 1"));
 
-        // Now inject a malicious Windows [autorun] trap inside an ISO and confirm Layer 3 blocks & deletes it!
         let trapped_iso = dir.path().join("Spy_vs_Spy_Trapped.iso");
         let trap = b"[autorun]\r\nopen=malware.exe\r\n";
         iso_bytes[0x8900..0x8900 + trap.len()].copy_from_slice(trap);
@@ -164,7 +194,7 @@ mod tests {
         fs::create_dir_all(embedded.join("ps1")).unwrap();
         fs::write(embedded.join("ps1").join("scph5501.bin"), b"stub_test").unwrap();
         fs::create_dir_all(embedded.join("ps2")).unwrap();
-        fs::write(embedded.join("ps2").join("scph39001.mec"), b"stub_test").unwrap();
+        fs::write(embedded.join("ps2").join("scph39001.bin"), vec![0u8; 4096]).unwrap();
 
         let statuses = provision_and_check_bios(&embedded, &runtime).unwrap();
         assert_eq!(statuses.len(), 4);

@@ -94,3 +94,14 @@ export interface LocalGameImportOutcome {
   chosen_path: string;
   audit_report: SecurityAuditReport;
 }
+
+export interface UpdateCheckInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_title: string;
+  release_notes: string;
+  release_page_url: string;
+  installer_download_url: string | null;
+  published_at?: string | null;
+}

@@ -11,6 +11,9 @@ use saudi_core::emulators::{
 use saudi_core::hardware::{inspect_host_hardware, HardwareCapabilities};
 use saudi_core::security::archive_guard::extract_verified_game_archive;
 use saudi_core::security::quarantine::{run_five_layer_security_audit, SecurityAuditReport};
+use saudi_core::updater::{
+    check_for_launcher_update, download_launcher_update_installer, UpdateCheckInfo,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -330,6 +333,24 @@ async fn prepare_and_launch_game(
     Ok(spec)
 }
 
+#[tauri::command]
+async fn check_launcher_updates() -> Result<UpdateCheckInfo, String> {
+    check_for_launcher_update(env!("CARGO_PKG_VERSION")).await
+}
+
+#[tauri::command]
+async fn install_launcher_update(
+    app: tauri::AppHandle,
+    installer_url: String,
+) -> Result<String, String> {
+    let installer_path = download_launcher_update_installer(&installer_url).await?;
+    Command::new(&installer_path)
+        .spawn()
+        .map_err(|e| format!("فشل تشغيل مثبت التحديث الجديد: {e}"))?;
+    app.exit(0);
+    Ok(installer_path.to_string_lossy().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -343,7 +364,9 @@ pub fn run() {
             pick_and_audit_local_game,
             audit_local_game_file,
             download_verified_catalog_game,
-            prepare_and_launch_game
+            prepare_and_launch_game,
+            check_launcher_updates,
+            install_launcher_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Saudi Play Tauri application");

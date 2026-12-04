@@ -199,9 +199,14 @@ fn ensure_portable_marker(console: ConsoleGen, exe_path: &Path) {
             }
         }
         ConsoleGen::PS2 => {
-            let marker = dir.join("portable.ini");
-            if !marker.exists() {
-                let _ = fs::write(marker, "RunWizard=0\n");
+            // PCSX2 Qt v2.x checks `portable.txt`; older builds check `portable.ini`
+            let txt = dir.join("portable.txt");
+            if !txt.exists() {
+                let _ = fs::write(txt, "");
+            }
+            let ini = dir.join("portable.ini");
+            if !ini.exists() {
+                let _ = fs::write(ini, "RunWizard=0\n");
             }
         }
         _ => {}

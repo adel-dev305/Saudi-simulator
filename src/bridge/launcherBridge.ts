@@ -9,6 +9,7 @@ import type {
   LaunchCommandSpec,
   LocalGameImportOutcome,
   SecurityAuditReport,
+  UpdateCheckInfo,
   VerifiedDownloadOutcome,
 } from '../types/launcher';
 
@@ -584,4 +585,69 @@ export async function inspectUploadedFileInBrowser(file: File): Promise<Security
       ? 'تم فحص وتأكيد أمان لعبة Spy vs. Spy [SLES-53078] بنجاح — خالية 100% من التلغيم وجاهزة للعب!'
       : 'اجتاز الملف جميع طبقات الحماية الخمس بنجاح وهو سليم وآمن للتشغيل!',
   };
+}
+
+export const LAUNCHER_VERSION = '1.3.0';
+
+function parseSemver(ver: string): [number, number, number] {
+  const parts = ver
+    .trim()
+    .replace(/^[vV]/, '')
+    .split(/[.-]/)
+    .map((n) => Number.parseInt(n, 10) || 0);
+  return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+}
+
+function isNewerSemver(current: string, candidate: string): boolean {
+  const [cMaj, cMin, cPat] = parseSemver(current);
+  const [nMaj, nMin, nPat] = parseSemver(candidate);
+  if (nMaj !== cMaj) return nMaj > cMaj;
+  if (nMin !== cMin) return nMin > cMin;
+  return nPat > cPat;
+}
+
+export async function fetchLauncherUpdateStatus(): Promise<UpdateCheckInfo> {
+  if (isTauriDesktop()) {
+    return invoke<UpdateCheckInfo>('check_launcher_updates');
+  }
+
+  const resp = await fetch(
+    'https://api.github.com/repos/adel-dev305/Saudi-simulator/releases/latest'
+  );
+  if (!resp.ok) {
+    throw new Error(`فشل الاتصال بخادم التحديثات (${resp.status})`);
+  }
+  const rel = (await resp.json()) as {
+    tag_name: string;
+    name?: string;
+    body?: string;
+    html_url: string;
+    published_at?: string;
+    assets?: Array<{ name: string; browser_download_url: string }>;
+  };
+
+  const latestClean = rel.tag_name.replace(/^[vV]/, '');
+  const setupAsset =
+    rel.assets?.find((a) => a.name.toLowerCase().endsWith('-setup.exe')) ??
+    rel.assets?.find((a) => a.name.toLowerCase().endsWith('.exe')) ??
+    null;
+
+  return {
+    current_version: LAUNCHER_VERSION,
+    latest_version: latestClean,
+    update_available: isNewerSemver(LAUNCHER_VERSION, latestClean),
+    release_title: rel.name || `الإصدار ${rel.tag_name}`,
+    release_notes: rel.body || '',
+    release_page_url: rel.html_url,
+    installer_download_url: setupAsset?.browser_download_url ?? null,
+    published_at: rel.published_at ?? null,
+  };
+}
+
+export async function triggerLauncherSelfUpdate(installerUrl: string): Promise<void> {
+  if (isTauriDesktop()) {
+    await invoke<string>('install_launcher_update', { installerUrl });
+    return;
+  }
+  window.open(installerUrl, '_blank', 'noopener,noreferrer');
 }

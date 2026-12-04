@@ -144,9 +144,12 @@ pub fn build_emulator_launch_spec(
             let cfg_path = emu_dir.join("settings.ini");
             let cfg = format!(
                 "[Main]\n\
+                 SettingsVersion = 3\n\
                  SetupWizardIncomplete = false\n\
                  StartFullscreen = true\n\
                  ConfirmPowerOff = false\n\n\
+                 [UI]\n\
+                 SetupWizardIncomplete = false\n\n\
                  [BIOS]\n\
                  SearchDirectory = {}\n\
                  PatchFastBoot = true\n\n\
@@ -188,13 +191,17 @@ pub fn build_emulator_launch_spec(
                 .unwrap_or_else(|| emulators_root.join("pcsx2").join("pcsx2-qt.exe"));
             let emu_dir = exe.parent().unwrap_or(emulators_root).to_path_buf();
             let cfg_path = emu_dir.join("inis").join("PCSX2.ini");
+            let selected_bios_file = detect_primary_ps2_bios_filename(&bios_dir).unwrap_or_default();
             let cfg = format!(
                 "[UI]\n\
+                 SettingsVersion = 1\n\
                  SetupWizardIncomplete = false\n\
                  StartFullscreen = true\n\
                  ConfirmShutdown = false\n\n\
                  [Folders]\n\
                  Bios = {}\n\n\
+                 [Filenames]\n\
+                 BIOS = {}\n\n\
                  [EmuCore]\n\
                  EnableFastBoot = true\n\
                  EnableWideScreenPatches = true\n\n\
@@ -217,6 +224,7 @@ pub fn build_emulator_launch_spec(
                  Start = SDL-0/Start\n\
                  Select = SDL-0/Back\n",
                 bios_dir.display(),
+                selected_bios_file,
                 scale,
                 is_spy_vs_spy
             );
@@ -297,4 +305,28 @@ pub fn build_emulator_launch_spec(
             }
         }
     }
+}
+
+fn detect_primary_ps2_bios_filename(bios_dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(bios_dir).ok()?;
+    let mut candidates: Vec<(u64, String)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = e.file_name().into_string().ok()?;
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".bin") || lower.ends_with(".rom") || lower.ends_with(".rom0") {
+                let len = p.metadata().ok()?.len();
+                Some((len, name))
+            } else {
+                None
+            }
+        })
+        .collect();
+    // Main PS2 BIOS image is 4 MiB (~4,194,304 bytes); pick the largest .bin/.rom file
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.into_iter().next().map(|(_, name)| name)
 }

@@ -26,12 +26,15 @@ import {
   fetchEmulatorsStatus,
   fetchHardwareCapabilities,
   fetchInstalledGamePaths,
+  fetchLauncherUpdateStatus,
   INITIAL_CATALOG_GAMES,
   inspectUploadedFileInBrowser,
   installEmulatorCoreOnDesktop,
   isTauriDesktop,
+  LAUNCHER_VERSION,
   pickAndAuditLocalGameOnDesktop,
   pickAndInstallBiosOnDesktop,
+  triggerLauncherSelfUpdate,
 } from './bridge/launcherBridge';
 import { useGamepadNavigation } from './hooks/useGamepad';
 import type {
@@ -43,6 +46,7 @@ import type {
   HardwareCapabilities,
   LaunchCommandSpec,
   SecurityAuditReport,
+  UpdateCheckInfo,
 } from './types/launcher';
 
 type ActiveTab = 'library' | 'store' | 'bios' | 'settings';
@@ -62,12 +66,44 @@ export function App() {
   const [emulatorsStatus, setEmulatorsStatus] = useState<EmulatorInstallStatus[]>([]);
   const [installingEmu, setInstallingEmu] = useState<ConsoleGen | null>(null);
 
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [installingUpdate, setInstallingUpdate] = useState<boolean>(false);
+
   const [busyBanner, setBusyBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [lastLaunchSpec, setLastLaunchSpec] = useState<LaunchCommandSpec | null>(null);
   const [auditReport, setAuditReport] = useState<SecurityAuditReport | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const runUpdateCheck = useCallback(async (manual = false) => {
+    if (manual) setCheckingUpdate(true);
+    try {
+      const info = await fetchLauncherUpdateStatus();
+      setUpdateInfo(info);
+    } catch {
+      // Silently ignore offline errors during background startup check
+    } finally {
+      if (manual) setCheckingUpdate(false);
+    }
+  }, []);
+
+  const handleInstallNewRelease = async () => {
+    if (!updateInfo) return;
+    const url = updateInfo.installer_download_url || updateInfo.release_page_url;
+    setInstallingUpdate(true);
+    setBusyBanner(
+      `جاري تحميل الإصدار الجديد (v${updateInfo.latest_version}) وتشغيل المثبت تلقائياً...`
+    );
+    try {
+      await triggerLauncherSelfUpdate(url);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+      setInstallingUpdate(false);
+      setBusyBanner(null);
+    }
+  };
 
   useEffect(() => {
     fetchHardwareCapabilities().then((hw) => {
@@ -87,7 +123,10 @@ export function App() {
         );
       }
     });
-  }, []);
+    runUpdateCheck(false);
+    const timer = window.setInterval(() => runUpdateCheck(false), 10 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [runUpdateCheck]);
 
   const visibleGames = useMemo(
     () => games.filter((g) => genFilter === 'ALL' || g.console === genFilter),
@@ -465,7 +504,7 @@ export function App() {
             <Gamepad2 size={24} />
           </div>
           <div>
-            <div className="brand-title">SAUDI PLAY v1.2</div>
+            <div className="brand-title">SAUDI PLAY v{LAUNCHER_VERSION}</div>
             <div className="brand-subtitle">
               لانشر سوني الحقيقي • Windows 10 &amp; 11 ({isTauriDesktop() ? 'وضع التشغيل الفوري نشط' : 'معاينة الويب'})
             </div>
@@ -512,14 +551,87 @@ export function App() {
         </nav>
 
         <div className="system-status-strip">
+          <button
+            id="btn-topbar-check-updates"
+            type="button"
+            className="status-chip"
+            style={{
+              cursor: 'pointer',
+              background: updateInfo?.update_available
+                ? 'var(--ps-blue)'
+                : 'var(--bg-elevated)',
+              color: updateInfo?.update_available ? '#fff' : undefined,
+              fontWeight: updateInfo?.update_available ? 600 : 400,
+            }}
+            onClick={() =>
+              updateInfo?.update_available ? handleInstallNewRelease() : runUpdateCheck(true)
+            }
+          >
+            <RefreshCw size={14} />
+            <span>
+              {checkingUpdate
+                ? 'جاري فحص التحديثات...'
+                : updateInfo?.update_available
+                  ? `يوجد تحديث جديد (v${updateInfo.latest_version})!`
+                  : `الإصدار v${LAUNCHER_VERSION} (محدّث ✓)`}
+            </span>
+          </button>
+
           <div className="status-chip" title={controller.controllerName}>
             <span className="status-dot" />
-            <span>{controller.connected ? 'يد التحكم متصلة' : 'Redump + 5-Layer Shield نشط'}</span>
+            <span>{controller.connected ? 'يد التحكم متصلة' : 'الدرع الأمني نشط'}</span>
           </div>
         </div>
       </header>
 
       <main className="console-main">
+        {updateInfo?.update_available && (
+          <section
+            className="launch-toast"
+            style={{
+              background: 'hsla(212, 96%, 20%, 0.92)',
+              borderColor: 'var(--ps-blue)',
+            }}
+            aria-live="polite"
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '1rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <Sparkles size={20} color="#fff" />
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.98rem' }}>
+                    يوجد تحديث جديد للانشر! ({updateInfo.release_title || `v${updateInfo.latest_version}`})
+                  </div>
+                  <div style={{ fontSize: '0.83rem', color: 'var(--text-secondary)' }}>
+                    إصدارك الحالي v{updateInfo.current_version} — اضغط للتحديث التلقائي المباشر إلى الإصدار v{updateInfo.latest_version}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                id="btn-install-new-release-banner"
+                type="button"
+                className="btn-primary"
+                disabled={installingUpdate}
+                onClick={handleInstallNewRelease}
+              >
+                <Download size={17} />
+                <span>
+                  {installingUpdate
+                    ? 'جاري تحميل التحديث...'
+                    : `تحديث اللانشر الآن إلى v${updateInfo.latest_version}`}
+                </span>
+              </button>
+            </div>
+          </section>
+        )}
         {busyBanner && (
           <div className="launch-toast" role="status">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', fontWeight: 600 }}>
